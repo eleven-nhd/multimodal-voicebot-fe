@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: radial-gradient(circle at top, rgba(34, 211, 238, 0.18), transparent 55%),
+      #020617;
+    color: #e2e8f0;
+  }
+
+  #root {
+    min-height: 100svh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+
+  code {
+    font-family: ui-monospace, Consolas, monospace;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    box-shadow: 0 20px 60px rgba(15, 23, 42, 0.65);
+  }
+}
