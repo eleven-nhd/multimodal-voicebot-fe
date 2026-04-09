@@ -1,111 +1,250 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTts } from './hooks/useTts'
-import { useVoiceRecorder } from './hooks/useVoiceRecorder'
+import { useVoiceChatWs } from './hooks/useVoiceChatWs'
 import { postVoiceChat } from './services/voiceApi'
 import type { ChatVoiceResponse } from './types/voice'
 
+interface AudioInputDevice {
+  deviceId: string
+  label: string
+}
+
 function App() {
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [isSubmittingText, setIsSubmittingText] = useState(false)
+  const [localError, setLocalError] = useState<string | null>(null)
   const [latestResult, setLatestResult] = useState<ChatVoiceResponse | null>(null)
   const [autoSpeak, setAutoSpeak] = useState(true)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [textQuestion, setTextQuestion] = useState('')
+  const [microphones, setMicrophones] = useState<AudioInputDevice[]>([])
+  const [selectedMicId, setSelectedMicId] = useState('')
+  const [audioPlaybackInfo, setAudioPlaybackInfo] = useState<string | null>(null)
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false)
+  const responseAudioRef = useRef<HTMLAudioElement | null>(null)
+  const lastAutoPlayKeyRef = useRef('')
 
   const {
+    status,
+    streamPhase,
+    isConnected,
     isRecording,
     hasMicrophonePermission,
-    recordedBlob,
-    startRecording,
-    stopRecording,
-    resetRecording,
-  } = useVoiceRecorder()
+    error: wsError,
+    lastResult,
+    startStreaming,
+    stopStreaming,
+    sendText,
+    clearError,
+  } = useVoiceChatWs()
 
   const { speak, cancel, speaking, voices, isSupported: ttsSupported } = useTts()
 
-  useEffect(() => {
-    if (!recordedBlob) {
-      setPreviewUrl(null)
+  const refreshMicrophones = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) {
       return
     }
 
-    const objectUrl = URL.createObjectURL(recordedBlob)
-    setPreviewUrl(objectUrl)
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    const inputs = devices
+      .filter((device) => device.kind === 'audioinput')
+      .map((device, index) => ({
+        deviceId: device.deviceId,
+        label: device.label || `Microphone ${index + 1}`,
+      }))
+
+    setMicrophones(inputs)
+    setSelectedMicId((previous) => {
+      if (previous && inputs.some((mic) => mic.deviceId === previous)) {
+        return previous
+      }
+
+      return inputs[0]?.deviceId ?? ''
+    })
+  }, [])
+
+  useEffect(() => {
+    void refreshMicrophones()
+
+    const mediaDevices = navigator.mediaDevices
+    if (!mediaDevices?.addEventListener) {
+      return
+    }
+
+    const handleDeviceChange = () => {
+      void refreshMicrophones()
+    }
+
+    mediaDevices.addEventListener('devicechange', handleDeviceChange)
 
     return () => {
-      URL.revokeObjectURL(objectUrl)
+      mediaDevices.removeEventListener('devicechange', handleDeviceChange)
     }
-  }, [recordedBlob])
+  }, [refreshMicrophones])
 
-  const speakAnswer = async (text: string) => {
-    if (!text.trim() || !ttsSupported) {
+  useEffect(() => {
+    setLatestResult(lastResult)
+  }, [lastResult])
+
+  const stopResponseAudio = useCallback(() => {
+    const player = responseAudioRef.current
+    if (!player) {
       return
     }
 
-    await speak(text, 'vi')
-  }
+    player.pause()
+    player.currentTime = 0
+    responseAudioRef.current = null
+    setIsAudioPlaying(false)
+  }, [])
 
-  const handleStartRecording = async () => {
-    cancel()
-    setError(null)
-    resetRecording()
-
-    try {
-      await startRecording()
-    } catch (err) {
-      setError(getErrorMessage(err))
+  useEffect(() => {
+    return () => {
+      stopResponseAudio()
     }
-  }
+  }, [stopResponseAudio])
 
-  const handleStopAndSend = async () => {
-    setError(null)
+  const playBackendAudio = useCallback(
+    async (result: ChatVoiceResponse): Promise<boolean> => {
+      const audioBase64 = result.audio_base64?.trim()
+      if (!audioBase64) {
+        return false
+      }
 
-    try {
-      const audioBlob = await stopRecording()
-      if (!audioBlob) {
+      const mimeType = result.audio_mime_type?.trim() || 'audio/webm'
+      const src = audioBase64.startsWith('data:')
+        ? audioBase64
+        : `data:${mimeType};base64,${audioBase64}`
+
+      cancel()
+      stopResponseAudio()
+
+      const player = new Audio(src)
+      player.preload = 'auto'
+      player.onplay = () => setIsAudioPlaying(true)
+      player.onended = () => {
+        setIsAudioPlaying(false)
+        responseAudioRef.current = null
+      }
+      player.onerror = () => {
+        setIsAudioPlaying(false)
+        responseAudioRef.current = null
+      }
+
+      responseAudioRef.current = player
+      await player.play()
+      setAudioPlaybackInfo(result.audio_filename || `Backend audio (${mimeType})`)
+      return true
+    },
+    [cancel, stopResponseAudio],
+  )
+
+  const speakAnswer = useCallback(
+    async (text: string) => {
+      if (!text.trim() || !ttsSupported) {
         return
       }
 
-      setIsSubmitting(true)
-      const result = await postVoiceChat({
-        audioBlob,
-        question: textQuestion.trim() || undefined,
-      })
-      setLatestResult(result)
+      await speak(text, 'vi')
+    },
+    [speak, ttsSupported],
+  )
 
-      if (autoSpeak) {
-        speakAnswer(result.answer)
+  useEffect(() => {
+    if (!autoSpeak || !latestResult) {
+      return
+    }
+
+    const autoPlayKey = [
+      latestResult.audio_filename,
+      latestResult.audio_mime_type,
+      latestResult.audio_base64?.length,
+      latestResult.answer,
+    ].join('|')
+
+    if (!autoPlayKey || autoPlayKey === lastAutoPlayKeyRef.current) {
+      return
+    }
+
+    lastAutoPlayKeyRef.current = autoPlayKey
+
+    void (async () => {
+      try {
+        const playedAudio = await playBackendAudio(latestResult)
+        if (!playedAudio && latestResult.answer) {
+          await speakAnswer(latestResult.answer)
+          setAudioPlaybackInfo('Fallback TTS')
+        }
+      } catch {
+        if (latestResult.answer) {
+          await speakAnswer(latestResult.answer)
+          setAudioPlaybackInfo('Fallback TTS')
+        }
       }
+    })()
+  }, [autoSpeak, latestResult, playBackendAudio, speakAnswer])
+
+  const handleStartRecording = async () => {
+    stopResponseAudio()
+    cancel()
+    setLocalError(null)
+    clearError()
+
+    try {
+      await startStreaming({ deviceId: selectedMicId || undefined })
+      void refreshMicrophones()
     } catch (err) {
-      setError(getErrorMessage(err))
-    } finally {
-      setIsSubmitting(false)
+      setLocalError(getErrorMessage(err))
+    }
+  }
+
+  const handleStopStreaming = async () => {
+    setLocalError(null)
+    clearError()
+
+    try {
+      await stopStreaming()
+    } catch (err) {
+      setLocalError(getErrorMessage(err))
     }
   }
 
   const handleSendText = async () => {
     const question = textQuestion.trim()
     if (!question) {
-      setError('Hay nhap cau hoi de gui.')
+      setLocalError('Hay nhap cau hoi de gui.')
       return
     }
 
-    setError(null)
+    setLocalError(null)
+    clearError()
 
     try {
-      setIsSubmitting(true)
-      const result = await postVoiceChat({ question })
-      setLatestResult(result)
-
-      if (autoSpeak) {
-        speakAnswer(result.answer)
+      await sendText(question)
+      setTextQuestion('')
+    } catch {
+      // Fallback to HTTP text request when WebSocket text send is unavailable.
+      try {
+        setIsSubmittingText(true)
+        const result = await postVoiceChat({ question })
+        setLatestResult(result)
+      } catch (err) {
+        setLocalError(getErrorMessage(err))
+      } finally {
+        setIsSubmittingText(false)
       }
-    } catch (err) {
-      setError(getErrorMessage(err))
     } finally {
-      setIsSubmitting(false)
+      setIsSubmittingText(false)
     }
   }
+
+  const isBusy = isSubmittingText || status === 'connecting'
+  const activeError = localError ?? wsError
+  const phaseLabel =
+    streamPhase === 'transcribing'
+      ? 'Dang nhan transcript'
+      : streamPhase === 'answering'
+        ? 'Dang sinh cau tra loi'
+        : 'Cho stream'
+  const hasBackendAudio = Boolean(latestResult?.audio_base64?.trim())
 
   return (
     <main className="relative min-h-screen px-6 py-10">
@@ -122,11 +261,11 @@ function App() {
               Financial Voicebot
             </h1>
             <p className="mt-3 text-sm text-slate-300/90 md:text-base">
-              Nhận ghi âm, đặt câu hỏi bằng giọng nói, hệ thống sẽ gọi API{' '}
+              Stream âm thanh realtime qua websocket{' '}
               <code className="rounded bg-slate-900/80 px-2 py-1 text-xs text-cyan-200">
-                /chat/voice
+                /chat/voice/ws
               </code>{' '}
-              và đọc câu trả lời.
+              và đọc câu trả lời. Nếu websocket lỗi, gửi text sẽ tự fallback sang API HTTP.
             </p>
           </div>
           <div className="flex flex-col gap-2 text-xs text-slate-400">
@@ -154,7 +293,7 @@ function App() {
               <div className="mt-3 flex flex-wrap gap-3">
                 <button
                   className="rounded-xl bg-cyan-400/90 px-5 py-2 text-sm font-semibold text-slate-900 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={isSubmitting}
+                  disabled={isBusy}
                   onClick={handleSendText}
                   type="button"
                 >
@@ -171,23 +310,43 @@ function App() {
               </div>
             </div>
 
+            <div className="rounded-2xl border border-cyan-400/20 bg-slate-950/50 p-4">
+              <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Microphone input</p>
+              <select
+                className="mt-3 w-full rounded-xl border border-cyan-300/30 bg-slate-950/80 p-3 text-sm text-slate-100 focus:border-cyan-300 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                value={selectedMicId}
+                onChange={(event) => setSelectedMicId(event.target.value)}
+                disabled={isRecording || isBusy || microphones.length === 0}
+              >
+                {microphones.length === 0 ? <option value="">Khong tim thay microphone</option> : null}
+                {microphones.map((mic) => (
+                  <option key={mic.deviceId} value={mic.deviceId}>
+                    {mic.label}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-2 text-xs text-slate-400">
+                Chon micro can stream, he thong se fallback ve mac dinh neu thiet bi khong kha dung.
+              </p>
+            </div>
+
             <div className="flex flex-wrap gap-3">
               <button
                 className="rounded-xl bg-cyan-400/90 px-5 py-2 text-sm font-semibold text-slate-900 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={isRecording || isSubmitting}
+                disabled={isRecording || isBusy}
                 onClick={handleStartRecording}
                 type="button"
               >
-                {isRecording ? 'Đang ghi âm...' : 'Bắt đầu ghi âm'}
+                {isRecording ? 'Dang stream...' : 'Bat dau stream'}
               </button>
 
               <button
                 className="rounded-xl border border-cyan-300/40 bg-cyan-500/10 px-5 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!isRecording || isSubmitting}
-                onClick={handleStopAndSend}
+                disabled={!isRecording || isBusy}
+                onClick={handleStopStreaming}
                 type="button"
               >
-                Dừng và gửi
+                Dung stream
               </button>
 
               <button
@@ -197,6 +356,15 @@ function App() {
                 type="button"
               >
                 Dừng đọc
+              </button>
+
+              <button
+                className="rounded-xl border border-slate-500/40 bg-transparent px-5 py-2 text-sm font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!isAudioPlaying}
+                onClick={stopResponseAudio}
+                type="button"
+              >
+                Dung audio
               </button>
             </div>
 
@@ -230,12 +398,20 @@ function App() {
               </div>
               <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
                 <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Recording</p>
-                <p className="mt-2 text-slate-100">{isRecording ? 'Dang ghi am' : 'Khong'}</p>
+                <p className="mt-2 text-slate-100">{isRecording ? 'Dang stream mic' : 'Dung'}</p>
               </div>
               <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Upload</p>
+                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Voice phase</p>
+                <p className="mt-2 text-slate-100">{phaseLabel}</p>
+              </div>
+              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
+                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">WebSocket</p>
                 <p className="mt-2 text-slate-100">
-                  {isSubmitting ? 'Dang gui API...' : 'Ranh'}
+                  {status === 'connecting'
+                    ? 'Dang ket noi...'
+                    : isConnected
+                      ? 'Da ket noi'
+                      : 'Chua ket noi'}
                 </p>
               </div>
               <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
@@ -243,13 +419,16 @@ function App() {
                 <p className="mt-2 text-slate-100">{speaking ? 'Đang đọc' : 'Dừng'}</p>
                 <p className="mt-1 text-xs text-slate-400">Voices: {voices.length}</p>
               </div>
+              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
+                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Audio response</p>
+                <p className="mt-2 text-slate-100">
+                  {isAudioPlaying ? 'Dang phat audio backend' : hasBackendAudio ? 'San sang phat' : 'Chua co'}
+                </p>
+                <p className="mt-1 text-xs text-slate-400">{audioPlaybackInfo ?? 'Khong co thong tin file'}</p>
+              </div>
             </div>
 
-            {previewUrl && !isSubmitting ? (
-              <audio className="w-full" controls src={previewUrl} />
-            ) : null}
-
-            {error ? <p className="text-sm text-rose-400">{error}</p> : null}
+            {activeError ? <p className="text-sm text-rose-400">{activeError}</p> : null}
           </div>
 
           <div className="space-y-5">
@@ -259,13 +438,13 @@ function App() {
                 <div>
                   <h2 className="text-base font-semibold text-slate-100">Nội dung phản hồi</h2>
                   <p className="mt-2 text-slate-300">
-                    {latestResult?.text ?? 'Chưa có dữ liệu ghi âm.'}
+                    {latestResult?.text ?? 'Chua co du lieu hoi dap.'}
                   </p>
                 </div>
                 <div>
                   <h2 className="text-base font-semibold text-slate-100">Câu trả lời</h2>
                   <p className="mt-2 text-slate-300">
-                    {latestResult?.answer ?? 'Hãy đặt câu hỏi bằng giọng nói.'}
+                    {latestResult?.answer ?? 'Hay dat cau hoi bang giong noi hoac text.'}
                   </p>
                 </div>
               </div>
@@ -285,11 +464,30 @@ function App() {
 
             <button
               className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-50"
-              onClick={() => latestResult?.answer && speakAnswer(latestResult.answer)}
+              onClick={() => {
+                if (!latestResult) {
+                  return
+                }
+
+                void (async () => {
+                  try {
+                    const playedAudio = await playBackendAudio(latestResult)
+                    if (!playedAudio && latestResult.answer) {
+                      await speakAnswer(latestResult.answer)
+                      setAudioPlaybackInfo('Fallback TTS')
+                    }
+                  } catch {
+                    if (latestResult.answer) {
+                      await speakAnswer(latestResult.answer)
+                      setAudioPlaybackInfo('Fallback TTS')
+                    }
+                  }
+                })()
+              }}
               type="button"
-              disabled={!latestResult?.answer || !ttsSupported}
+              disabled={!latestResult?.answer && !hasBackendAudio}
             >
-              Đọc lại câu trả lời
+              Phat lai audio/tts
             </button>
           </div>
         </div>

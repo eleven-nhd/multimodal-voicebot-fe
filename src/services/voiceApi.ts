@@ -36,6 +36,9 @@ export async function postVoiceChat(request: ChatVoiceRequest): Promise<ChatVoic
     text: payload.text,
     answer: payload.answer,
     citations: payload.citations ?? [],
+    audio_base64: payload.audio_base64 ?? null,
+    audio_mime_type: payload.audio_mime_type ?? null,
+    audio_filename: payload.audio_filename ?? null,
   }
 }
 
