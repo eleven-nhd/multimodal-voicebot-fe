@@ -68,6 +68,17 @@ function readString(payload: UnknownRecord, keys: string[]): string | undefined 
   return undefined
 }
 
+function readBoolean(payload: UnknownRecord, keys: string[]): boolean | undefined {
+  for (const key of keys) {
+    const value = payload[key]
+    if (typeof value === 'boolean') {
+      return value
+    }
+  }
+
+  return undefined
+}
+
 function readCitations(payload: UnknownRecord): ChatVoiceResponse['citations'] | undefined {
   const value = payload.citations
   return Array.isArray(value) ? (value as ChatVoiceResponse['citations']) : undefined
@@ -210,6 +221,31 @@ function inferStreamPhase(parsed: unknown, current: VoiceStreamPhase): VoiceStre
   return current
 }
 
+function isFinalStreamEvent(parsed: unknown): boolean {
+  const payload = getPayloadRoot(parsed)
+  if (!payload) {
+    return false
+  }
+
+  const finalFlag = readBoolean(payload, ['final', 'is_final', 'done', 'completed'])
+  if (finalFlag === true) {
+    return true
+  }
+
+  const marker = readString(payload, ['event', 'type', 'phase', 'state', 'status'])
+  if (!marker) {
+    return false
+  }
+
+  const normalized = marker.toLowerCase()
+  return (
+    normalized.includes('final') ||
+    normalized.includes('done') ||
+    normalized.includes('complete') ||
+    normalized.includes('completed')
+  )
+}
+
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message
@@ -249,6 +285,10 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
   const streamRef = useRef<MediaStream | null>(null)
   const connectPromiseRef = useRef<Promise<void> | null>(null)
   const isManualCloseRef = useRef(false)
+  const isStoppingRef = useRef(false)
+  const isAwaitingFinalRef = useRef(false)
+  const shouldCloseAfterFinalRef = useRef(false)
+  const stopFinalizeResolveRef = useRef<(() => void) | null>(null)
   const hasSentStartEventRef = useRef(false)
   const lastResultRef = useRef<ChatVoiceResponse | null>(null)
 
@@ -273,6 +313,39 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
     streamRef.current = null
   }, [])
 
+  const closeSocket = useCallback((reason: string) => {
+    const ws = wsRef.current
+    if (!ws || ws.readyState >= WebSocket.CLOSING) {
+      wsRef.current = null
+      connectPromiseRef.current = null
+      return
+    }
+
+    isManualCloseRef.current = true
+    ws.close(1000, reason)
+  }, [])
+
+  const resolveStopFinalize = useCallback(() => {
+    const resolve = stopFinalizeResolveRef.current
+    if (!resolve) {
+      return
+    }
+
+    stopFinalizeResolveRef.current = null
+    resolve()
+  }, [])
+
+  const sendEndEventIfNeeded = useCallback((): boolean => {
+    const currentWs = wsRef.current
+    if (currentWs?.readyState !== WebSocket.OPEN || !hasSentStartEventRef.current) {
+      return false
+    }
+
+    sendStreamControlEvent(currentWs, 'end')
+    hasSentStartEventRef.current = false
+    return true
+  }, [])
+
   const connect = useCallback(async () => {
     const existing = wsRef.current
     if (existing?.readyState === WebSocket.OPEN) {
@@ -294,6 +367,7 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
 
       ws.onopen = () => {
         connectPromiseRef.current = null
+        isStoppingRef.current = false
         setStatus((prev) => (prev === 'recording' ? 'recording' : 'connected'))
         resolve()
       }
@@ -319,6 +393,13 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
           setLastResult(merged)
           options?.onResult?.(merged)
         }
+
+        const isFinalMessage = isFinalStreamEvent(parsed)
+        if (isAwaitingFinalRef.current && isFinalMessage) {
+          isAwaitingFinalRef.current = false
+          shouldCloseAfterFinalRef.current = false
+          closeSocket('Stream finalized')
+        }
       }
 
       ws.onerror = () => {
@@ -332,6 +413,10 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
       ws.onclose = () => {
         connectPromiseRef.current = null
         wsRef.current = null
+        isStoppingRef.current = false
+        isAwaitingFinalRef.current = false
+        shouldCloseAfterFinalRef.current = false
+        resolveStopFinalize()
 
         if (isManualCloseRef.current) {
           setStreamPhase('idle')
@@ -351,9 +436,13 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
     })
 
     return connectPromiseRef.current
-  }, [options, wsUrl])
+  }, [closeSocket, options, resolveStopFinalize, wsUrl])
 
   const disconnect = useCallback(() => {
+    isStoppingRef.current = false
+    isAwaitingFinalRef.current = false
+    shouldCloseAfterFinalRef.current = false
+    resolveStopFinalize()
     isManualCloseRef.current = true
 
     const recorder = mediaRecorderRef.current
@@ -371,8 +460,8 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
       return
     }
 
-    ws.close(1000, 'Client disconnect')
-  }, [cleanupStream])
+    closeSocket('Client disconnect')
+  }, [cleanupStream, closeSocket, resolveStopFinalize])
 
   const sendText = useCallback(
     async (question: string) => {
@@ -407,6 +496,10 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
 
   const startStreaming = useCallback(async (streamingOptions?: StartStreamingOptions) => {
     setError(null)
+    isStoppingRef.current = false
+    isAwaitingFinalRef.current = false
+    shouldCloseAfterFinalRef.current = false
+    resolveStopFinalize()
     setStreamPhase('transcribing')
     lastResultRef.current = null
     setLastResult(null)
@@ -457,16 +550,21 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
       }
 
       recorder.onstop = () => {
-        const currentWs = wsRef.current
-        if (currentWs?.readyState === WebSocket.OPEN && hasSentStartEventRef.current) {
-          sendStreamControlEvent(currentWs, 'end')
+        const sentEnd = sendEndEventIfNeeded()
+        if (isStoppingRef.current && shouldCloseAfterFinalRef.current) {
+          isAwaitingFinalRef.current = sentEnd
         }
-        hasSentStartEventRef.current = false
 
         mediaRecorderRef.current = null
         cleanupStream()
 
-        if (currentWs?.readyState === WebSocket.OPEN) {
+        if (isAwaitingFinalRef.current) {
+          setStreamPhase('answering')
+          setStatus('connected')
+          return
+        }
+
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
           setStreamPhase('idle')
           setStatus('connected')
         } else {
@@ -486,18 +584,49 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
       setStatus('recording')
     } catch (err) {
       hasSentStartEventRef.current = false
+      isAwaitingFinalRef.current = false
+      shouldCloseAfterFinalRef.current = false
       setHasMicrophonePermission(false)
       setStatus('error')
       setStreamPhase('idle')
       setError(toErrorMessage(err))
       cleanupStream()
+      resolveStopFinalize()
       throw err
     }
-  }, [chunkMs, cleanupStream, connect])
+  }, [chunkMs, cleanupStream, connect, resolveStopFinalize, sendEndEventIfNeeded])
 
   const stopStreaming = useCallback(async () => {
+    isStoppingRef.current = true
+    shouldCloseAfterFinalRef.current = true
+    isAwaitingFinalRef.current = false
+
+    const waitForFinalize = new Promise<void>((resolve) => {
+      stopFinalizeResolveRef.current = resolve
+      window.setTimeout(() => {
+        if (stopFinalizeResolveRef.current === resolve) {
+          stopFinalizeResolveRef.current = null
+          resolve()
+        }
+      }, 15000)
+    })
+
     const recorder = mediaRecorderRef.current
     if (!recorder || recorder.state === 'inactive') {
+      cleanupStream()
+      isAwaitingFinalRef.current = sendEndEventIfNeeded()
+
+      if (isAwaitingFinalRef.current) {
+        setStreamPhase('answering')
+        await waitForFinalize
+      } else {
+        closeSocket('Client stopped streaming')
+      }
+
+      setStreamPhase('idle')
+      setStatus('idle')
+      isStoppingRef.current = false
+      shouldCloseAfterFinalRef.current = false
       return
     }
 
@@ -512,7 +641,18 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
 
       recorder.stop()
     })
-  }, [])
+
+    if (isAwaitingFinalRef.current) {
+      await waitForFinalize
+    } else {
+      closeSocket('Client stopped streaming')
+    }
+
+    setStreamPhase('idle')
+    setStatus('idle')
+    isStoppingRef.current = false
+    shouldCloseAfterFinalRef.current = false
+  }, [cleanupStream, closeSocket, sendEndEventIfNeeded])
 
   useEffect(() => {
     return () => {
@@ -524,6 +664,9 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
       }
       mediaRecorderRef.current = null
       hasSentStartEventRef.current = false
+      isAwaitingFinalRef.current = false
+      shouldCloseAfterFinalRef.current = false
+      resolveStopFinalize()
       setStreamPhase('idle')
 
       cleanupStream()
@@ -535,7 +678,7 @@ export function useVoiceChatWs(options?: UseVoiceChatWsOptions): UseVoiceChatWsR
       wsRef.current = null
       connectPromiseRef.current = null
     }
-  }, [cleanupStream])
+  }, [cleanupStream, resolveStopFinalize])
 
   return {
     status,

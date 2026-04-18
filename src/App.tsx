@@ -1,8 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Input,
+  Row,
+  Select,
+  Space,
+  Switch,
+  Tag,
+  Typography,
+} from 'antd'
+import {
+  AudioOutlined, BorderOutlined,
+  CheckCircleOutlined, DeleteOutlined,
+  LoadingOutlined, SendOutlined,
+  SoundOutlined, StopOutlined,
+  WifiOutlined,
+} from '@ant-design/icons'
+import './App.css'
 import { useTts } from './hooks/useTts'
 import { useVoiceChatWs } from './hooks/useVoiceChatWs'
 import { postVoiceChat } from './services/voiceApi'
 import type { ChatVoiceResponse } from './types/voice'
+import robotImage from './assets/robot.png'
 
 interface AudioInputDevice {
   deviceId: string
@@ -27,12 +49,10 @@ function App() {
     streamPhase,
     isConnected,
     isRecording,
-    hasMicrophonePermission,
     error: wsError,
     lastResult,
     startStreaming,
     stopStreaming,
-    sendText,
     clearError,
   } = useVoiceChatWs()
 
@@ -210,26 +230,31 @@ function App() {
   const handleSendText = async () => {
     const question = textQuestion.trim()
     if (!question) {
-      setLocalError('Hay nhap cau hoi de gui.')
+      setLocalError('Hãy nhập câu hỏi để gửi.')
       return
     }
 
     setLocalError(null)
     clearError()
+    setIsSubmittingText(true)
 
     try {
-      await sendText(question)
-      setTextQuestion('')
-    } catch {
-      // Fallback to HTTP text request when WebSocket text send is unavailable.
+      if (isRecording) {
+        try {
+          await stopStreaming()
+        } catch (err) {
+          setLocalError(getErrorMessage(err))
+          return
+        }
+      }
+
+      // Text question uses HTTP because WS endpoint only accepts start/end control and audio chunks.
       try {
-        setIsSubmittingText(true)
         const result = await postVoiceChat({ question })
         setLatestResult(result)
+        setTextQuestion('')
       } catch (err) {
         setLocalError(getErrorMessage(err))
-      } finally {
-        setIsSubmittingText(false)
       }
     } finally {
       setIsSubmittingText(false)
@@ -238,259 +263,160 @@ function App() {
 
   const isBusy = isSubmittingText || status === 'connecting'
   const activeError = localError ?? wsError
-  const phaseLabel =
-    streamPhase === 'transcribing'
-      ? 'Dang nhan transcript'
-      : streamPhase === 'answering'
-        ? 'Dang sinh cau tra loi'
-        : 'Cho stream'
   const hasBackendAudio = Boolean(latestResult?.audio_base64?.trim())
 
+  const phaseStatus =
+    streamPhase === 'transcribing'
+      ? { text: 'Đang nhận transcript', className: 'is-busy' }
+      : streamPhase === 'answering'
+        ? { text: 'Đang sinh câu trả lời', className: 'is-busy' }
+        : { text: 'Chờ stream', className: '' }
+
+  const wsStatusClass =
+    status === 'connecting' ? 'status-tag is-busy' : isConnected ? 'status-tag is-on' : 'status-tag'
+  const micStatusClass = isRecording ? 'status-tag is-busy' : 'status-tag'
+  const audioStatusClass = speaking || isAudioPlaying ? 'status-tag is-on' : 'status-tag'
+
   return (
-    <main className="relative min-h-screen px-6 py-10">
-      <div className="pointer-events-none absolute inset-0 bg-radial-glow opacity-80" />
+    <main className="app-shell">
+      <div className="app-backdrop" />
 
-      <section className="glass-panel relative mx-auto flex w-full max-w-4xl flex-col gap-8 rounded-3xl px-8 py-10 backdrop-blur">
-        <header className="flex flex-wrap items-center gap-6">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-cyan-400/40 bg-slate-950/80 shadow-glow">
-            <span className="text-3xl">🤖</span>
-          </div>
-          <div className="flex-1">
-            <p className="text-sm uppercase tracking-[0.4em] text-cyan-300/70">virtual voicebot</p>
-            <h1 className="mt-2 text-3xl font-semibold text-slate-100 md:text-4xl">
-              Financial Voicebot
-            </h1>
-            <p className="mt-3 text-sm text-slate-300/90 md:text-base">
-              Stream âm thanh realtime qua websocket{' '}
-              <code className="rounded bg-slate-900/80 px-2 py-1 text-xs text-cyan-200">
-                /chat/voice/ws
-              </code>{' '}
-              và đọc câu trả lời. Nếu websocket lỗi, gửi text sẽ tự fallback sang API HTTP.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2 text-xs text-slate-400">
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.6)]" />
-              Neural core online
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.6)]" />
-              Audio relay active
-            </div>
-          </div>
-        </header>
+      <section className="glass-panel app-container">
+        <Typography.Title level={3} className="app-title">
+          Voicebot tư vấn tài chính
+        </Typography.Title>
 
-        <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="space-y-5">
-            <div className="rounded-2xl border border-cyan-400/20 bg-slate-950/50 p-4">
-              <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Text input</p>
-              <textarea
-                className="mt-3 min-h-[120px] w-full resize-none rounded-xl border border-cyan-300/30 bg-slate-950/80 p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-300 focus:outline-none"
-                placeholder="Nhap cau hoi neu khong can ghi am..."
-                value={textQuestion}
-                onChange={(event) => setTextQuestion(event.target.value)}
-              />
-              <div className="mt-3 flex flex-wrap gap-3">
-                <button
-                  className="rounded-xl bg-cyan-400/90 px-5 py-2 text-sm font-semibold text-slate-900 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={isBusy}
-                  onClick={handleSendText}
-                  type="button"
-                >
-                  Gửi câu hỏi
-                </button>
-                <button
-                  className="rounded-xl border border-slate-500/40 bg-transparent px-5 py-2 text-sm font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={!textQuestion}
-                  onClick={() => setTextQuestion('')}
-                  type="button"
-                >
-                  Xóa
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-cyan-400/20 bg-slate-950/50 p-4">
-              <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Microphone input</p>
-              <select
-                className="mt-3 w-full rounded-xl border border-cyan-300/30 bg-slate-950/80 p-3 text-sm text-slate-100 focus:border-cyan-300 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-                value={selectedMicId}
-                onChange={(event) => setSelectedMicId(event.target.value)}
-                disabled={isRecording || isBusy || microphones.length === 0}
-              >
-                {microphones.length === 0 ? <option value="">Khong tim thay microphone</option> : null}
-                {microphones.map((mic) => (
-                  <option key={mic.deviceId} value={mic.deviceId}>
-                    {mic.label}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-2 text-xs text-slate-400">
-                Chon micro can stream, he thong se fallback ve mac dinh neu thiet bi khong kha dung.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <button
-                className="rounded-xl bg-cyan-400/90 px-5 py-2 text-sm font-semibold text-slate-900 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={isRecording || isBusy}
-                onClick={handleStartRecording}
-                type="button"
-              >
-                {isRecording ? 'Dang stream...' : 'Bat dau stream'}
-              </button>
-
-              <button
-                className="rounded-xl border border-cyan-300/40 bg-cyan-500/10 px-5 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!isRecording || isBusy}
-                onClick={handleStopStreaming}
-                type="button"
-              >
-                Dung stream
-              </button>
-
-              <button
-                className="rounded-xl border border-slate-500/40 bg-transparent px-5 py-2 text-sm font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!speaking}
-                onClick={cancel}
-                type="button"
-              >
-                Dừng đọc
-              </button>
-
-              <button
-                className="rounded-xl border border-slate-500/40 bg-transparent px-5 py-2 text-sm font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!isAudioPlaying}
-                onClick={stopResponseAudio}
-                type="button"
-              >
-                Dung audio
-              </button>
-            </div>
-
-            <label className="flex items-center gap-3 text-sm text-slate-300">
-              <input
-                checked={autoSpeak}
-                onChange={(event) => setAutoSpeak(event.target.checked)}
-                type="checkbox"
-                disabled={!ttsSupported}
-                className="h-4 w-4 rounded border border-cyan-400/50 bg-slate-950 text-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
-              />
-              Tự động đọc kết quả bằng TTS
-            </label>
-
-            {!ttsSupported ? (
-              <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
-                Trình duyệt không hỗ trợ TTS. Bạn vẫn có thể đọc câu trả lời ở bên phải.
-              </div>
-            ) : null}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Microphone</p>
-                <p className="mt-2 text-slate-100">
-                  {hasMicrophonePermission === null
-                    ? 'Chưa cấp quyền'
-                    : hasMicrophonePermission
-                      ? 'Sẵn sàng'
-                      : 'Từ chối quyền'}
-                </p>
-              </div>
-              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Recording</p>
-                <p className="mt-2 text-slate-100">{isRecording ? 'Dang stream mic' : 'Dung'}</p>
-              </div>
-              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Voice phase</p>
-                <p className="mt-2 text-slate-100">{phaseLabel}</p>
-              </div>
-              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">WebSocket</p>
-                <p className="mt-2 text-slate-100">
-                  {status === 'connecting'
-                    ? 'Dang ket noi...'
-                    : isConnected
-                      ? 'Da ket noi'
-                      : 'Chua ket noi'}
-                </p>
-              </div>
-              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">TTS</p>
-                <p className="mt-2 text-slate-100">{speaking ? 'Đang đọc' : 'Dừng'}</p>
-                <p className="mt-1 text-xs text-slate-400">Voices: {voices.length}</p>
-              </div>
-              <div className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-3 text-sm">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Audio response</p>
-                <p className="mt-2 text-slate-100">
-                  {isAudioPlaying ? 'Dang phat audio backend' : hasBackendAudio ? 'San sang phat' : 'Chua co'}
-                </p>
-                <p className="mt-1 text-xs text-slate-400">{audioPlaybackInfo ?? 'Khong co thong tin file'}</p>
-              </div>
-            </div>
-
-            {activeError ? <p className="text-sm text-rose-400">{activeError}</p> : null}
-          </div>
-
-          <div className="space-y-5">
-            <div className="rounded-2xl border border-cyan-400/30 bg-slate-950/60 p-5">
-              <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Session log</p>
-              <div className="mt-4 space-y-4 text-sm text-slate-200">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-100">Nội dung phản hồi</h2>
-                  <p className="mt-2 text-slate-300">
-                    {latestResult?.text ?? 'Chua co du lieu hoi dap.'}
-                  </p>
-                </div>
-                <div>
-                  <h2 className="text-base font-semibold text-slate-100">Câu trả lời</h2>
-                  <p className="mt-2 text-slate-300">
-                    {latestResult?.answer ?? 'Hay dat cau hoi bang giong noi hoac text.'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {!ttsSupported ? (
-              <div className="rounded-2xl border border-cyan-400/30 bg-slate-950/60 p-5">
-                <p className="text-xs uppercase tracking-[0.3em] text-cyan-300/70">Text response</p>
-                <textarea
-                  className="mt-4 min-h-[160px] w-full resize-none rounded-xl border border-cyan-300/30 bg-slate-950/80 p-3 text-sm text-slate-100"
-                  readOnly
-                  value={latestResult?.answer ?? ''}
-                  placeholder="Câu trả lời sẽ hiển thị ở bên phải."
+        <Row gutter={[16, 16]} align="middle">
+          <Col xs={24} md={16} lg={17}>
+            <Card className="app-card">
+              <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+                <Input.TextArea
+                    className="app-input"
+                    rows={4}
+                    placeholder="Nhập câu hỏi hoặc chọn ghi âm..."
+                    value={textQuestion}
+                    onChange={(event) => setTextQuestion(event.target.value)}
                 />
-              </div>
-            ) : null}
 
-            <button
-              className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-50"
-              onClick={() => {
-                if (!latestResult) {
-                  return
-                }
+                <Space wrap>
+                  <Button icon={<SendOutlined/>} className="app-btn app-btn-primary" onClick={handleSendText} disabled={isBusy}>
+                    Gửi câu hỏi
+                  </Button>
+                  <Button icon={<DeleteOutlined/>} className="app-btn app-btn-danger" onClick={() => setTextQuestion('')} disabled={!textQuestion}>
+                    Xóa
+                  </Button>
+                  <Button
+                    className="app-btn app-btn-primary"
+                    icon={<AudioOutlined />}
+                    onClick={handleStartRecording}
+                    disabled={isRecording || isBusy}
+                  >
+                    {isRecording ? 'Đang stream...' : 'Bắt đầu stream'}
+                  </Button>
+                  <Button icon={<BorderOutlined/>} className="app-btn app-btn-danger" onClick={handleStopStreaming} disabled={!isRecording || isBusy}>
+                    Dừng stream
+                  </Button>
+                  <Button icon={<StopOutlined/>} className="app-btn" onClick={cancel} disabled={!speaking}>
+                    Dừng đọc
+                  </Button>
+                  <Button icon={<StopOutlined/>} className="app-btn" onClick={stopResponseAudio} disabled={!isAudioPlaying}>
+                    Dừng audio
+                  </Button>
+                </Space>
 
-                void (async () => {
-                  try {
-                    const playedAudio = await playBackendAudio(latestResult)
-                    if (!playedAudio && latestResult.answer) {
-                      await speakAnswer(latestResult.answer)
-                      setAudioPlaybackInfo('Fallback TTS')
-                    }
-                  } catch {
-                    if (latestResult.answer) {
-                      await speakAnswer(latestResult.answer)
-                      setAudioPlaybackInfo('Fallback TTS')
-                    }
-                  }
-                })()
-              }}
-              type="button"
-              disabled={!latestResult?.answer && !hasBackendAudio}
+                <Select
+                  className="app-select"
+                  value={selectedMicId || undefined}
+                  onChange={(value) => setSelectedMicId(value)}
+                  disabled={isRecording || isBusy || microphones.length === 0}
+                  placeholder="Chọn microphone"
+                  style={{ width: '100%' }}
+                  options={microphones.map((mic) => ({ value: mic.deviceId, label: mic.label }))}
+                  notFoundContent="Không tìm thấy microphone"
+                />
+
+                <Space align="center" size="small">
+                  <Switch checked={autoSpeak} onChange={setAutoSpeak} disabled={!ttsSupported} />
+                  <Typography.Text className="app-muted-text">Tự động đọc kết quả bằng TTS</Typography.Text>
+                </Space>
+
+                <Space wrap size={[8, 8]}>
+                  <Tag icon={status === 'connecting' ? <LoadingOutlined /> : <WifiOutlined />} className={wsStatusClass}>
+                    WS
+                  </Tag>
+                  <Tag icon={isRecording ? <LoadingOutlined /> : <AudioOutlined />} className={micStatusClass}>
+                    Mic
+                  </Tag>
+                  <Tag icon={<SoundOutlined />} className={audioStatusClass}>
+                    Audio
+                  </Tag>
+                  <Tag icon={<CheckCircleOutlined />} className={`status-tag ${phaseStatus.className}`.trim()}>
+                    {phaseStatus.text}
+                  </Tag>
+                </Space>
+              </Space>
+            </Card>
+          </Col>
+          <Col xs={24} md={16} lg={7}>
+            <div className="flex flex-col items-center justify-center gap-3">
+              <img
+                  src={robotImage}
+                  alt="Virtual robot assistant"
+                  className="robot-image"
+              />
+            </div>
+          </Col>
+        </Row>
+
+        {activeError ? <Alert type="error" showIcon message={activeError} /> : null}
+
+        <Row gutter={[16, 16]}>
+          <Col xs={24} lg={12}>
+            <Card title={<p className="app-card-title">Nội dung phản hồi</p>} className="app-card">
+              <Typography.Paragraph className="app-muted-text app-no-margin">
+                {latestResult?.text ?? 'Chưa có dữ liệu hồi đáp.'}
+              </Typography.Paragraph>
+            </Card>
+          </Col>
+          <Col xs={24} lg={12}>
+            <Card
+              title={<p className="app-card-title">Câu trả lời</p>}
+              extra={<Tag className="status-tag">{audioPlaybackInfo ?? `Voices: ${voices.length}`}</Tag>}
+              className="app-card"
             >
-              Phat lai audio/tts
-            </button>
-          </div>
-        </div>
+              <Typography.Paragraph className="app-muted-text">
+                {latestResult?.answer ?? 'Hãy đặt câu hỏi bằng giọng nói hoặc text.'}
+              </Typography.Paragraph>
+              <Button
+                className="app-btn app-btn-primary"
+                block
+                onClick={() => {
+                  if (!latestResult) {
+                    return
+                  }
+
+                  void (async () => {
+                    try {
+                      const playedAudio = await playBackendAudio(latestResult)
+                      if (!playedAudio && latestResult.answer) {
+                        await speakAnswer(latestResult.answer)
+                        setAudioPlaybackInfo('Fallback TTS')
+                      }
+                    } catch {
+                      if (latestResult.answer) {
+                        await speakAnswer(latestResult.answer)
+                        setAudioPlaybackInfo('Fallback TTS')
+                      }
+                    }
+                  })()
+                }}
+                disabled={!latestResult?.answer && !hasBackendAudio}
+              >
+                Phát lại audio/TTS
+              </Button>
+            </Card>
+          </Col>
+        </Row>
       </section>
     </main>
   )

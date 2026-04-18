@@ -1,107 +1,162 @@
-.voicebot-page {
+.app-shell {
+  position: relative;
+  min-height: 100vh;
+  overflow: hidden;
+  padding: 1.5rem 1rem;
+  background-color: #e6f4ff;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(56, 189, 248, 0.18) 1.2px, transparent 0),
+    linear-gradient(135deg, rgba(186, 230, 253, 0.45), rgba(224, 242, 254, 0.75));
+  background-size: 22px 22px, 100% 100%;
+}
+
+@media (min-width: 768px) {
+  .app-shell {
+	padding: 2rem 1.5rem;
+  }
+}
+
+.app-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at top, rgba(14, 116, 144, 0.18), transparent 58%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(125, 211, 252, 0.12) 0,
+      rgba(125, 211, 252, 0.12) 10px,
+      rgba(14, 165, 233, 0.05) 10px,
+      rgba(14, 165, 233, 0.05) 20px
+    );
+}
+
+.app-container {
+  position: relative;
+  margin: 0 auto;
   display: flex;
-  justify-content: center;
-  padding: 40px 24px;
-}
-
-.voicebot-card {
-  width: min(760px, 100%);
-  background: var(--social-bg);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: var(--shadow);
-  padding: 28px;
-  text-align: left;
-}
-
-.subtitle {
-  margin-top: 8px;
-  margin-bottom: 20px;
-}
-
-.controls {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.btn {
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #fff;
-  padding: 10px 14px;
-  cursor: pointer;
-  font-size: 15px;
-}
-
-.btn:hover {
-  opacity: 0.95;
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.btn.secondary {
-  background: var(--accent-bg);
-  color: var(--text-h);
-  border-color: var(--accent-border);
-}
-
-.btn.ghost {
-  background: transparent;
-  color: var(--text-h);
-  border-color: var(--border);
-}
-
-.toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 18px;
-}
-
-.status-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-.status-grid p {
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-.preview {
   width: 100%;
-  margin-bottom: 12px;
-}
-
-.error {
-  color: #ef4444;
-  margin-bottom: 12px;
-}
-
-.result {
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
-  display: flex;
+  max-width: 72rem;
   flex-direction: column;
-  gap: 10px;
+  gap: 1.5rem;
+  border: 1px solid rgba(14, 116, 144, 0.2);
+  border-radius: 1.5rem;
+  padding: 1.25rem;
+  background: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 14px 34px rgba(14, 116, 144, 0.12);
 }
 
-@media (max-width: 768px) {
-  .voicebot-page {
-    padding: 18px 12px;
-  }
-
-  .voicebot-card {
-    padding: 18px;
+@media (min-width: 768px) {
+  .app-container {
+	padding: 1.75rem;
   }
 }
+
+.app-title.ant-typography {
+  margin: 0;
+  color: #0f3460;
+}
+
+.app-card.ant-card {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(14, 116, 144, 0.2);
+  box-shadow: 0 10px 24px rgba(14, 116, 144, 0.12);
+}
+
+.app-card .ant-card-head {
+  border-bottom-color: rgba(14, 116, 144, 0.14);
+}
+
+.app-card-title {
+  margin: 0;
+  color: #164e63;
+}
+
+.app-muted-text.ant-typography,
+.app-muted-text {
+  color: #1e3a8a;
+}
+
+.app-no-margin {
+  margin-bottom: 0;
+}
+
+.app-input.ant-input,
+.app-input.ant-input-textarea textarea {
+  background: rgba(239, 246, 255, 0.95);
+  color: #1e3a8a;
+  border-color: rgba(14, 116, 144, 0.28);
+}
+
+.app-input.ant-input-textarea textarea::placeholder {
+  color: #64748b;
+}
+
+.app-input.ant-input-textarea textarea:focus,
+.app-input.ant-input-textarea textarea:focus-within {
+  border-color: rgba(14, 116, 144, 0.5);
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.28);
+}
+
+.app-select .ant-select-selector {
+  background: rgba(239, 246, 255, 0.95) !important;
+  color: #1e3a8a !important;
+  border-color: rgba(14, 116, 144, 0.28) !important;
+}
+
+.app-btn.ant-btn {
+  border-color: rgba(14, 116, 144, 0.32);
+  background: rgba(224, 242, 254, 0.92);
+  color: #1e3a8a;
+}
+
+.app-btn.ant-btn:hover,
+.app-btn.ant-btn:focus {
+  border-color: rgba(14, 116, 144, 0.55);
+  background: rgba(186, 230, 253, 0.95);
+  color: #1d4ed8;
+}
+
+.app-btn-primary.ant-btn {
+  background: linear-gradient(135deg, #7dd3fc, #bae6fd);
+  border-color: rgba(14, 116, 144, 0.4);
+  color: #0f3460;
+}
+
+.app-btn-danger.ant-btn {
+  background: linear-gradient(135deg, #fb7185, #fda4af);
+  border-color: rgba(190, 24, 93, 0.36);
+  color: #4c0519;
+}
+
+.status-tag.ant-tag {
+  margin-inline-end: 0;
+  border-color: rgba(14, 116, 144, 0.3);
+  background: rgba(224, 242, 254, 0.9);
+  color: #0f3460;
+}
+
+.status-tag.is-on {
+  background: rgba(186, 230, 253, 0.92);
+}
+
+.status-tag.is-busy {
+  background: rgba(125, 211, 252, 0.9);
+}
+
+.robot-card.ant-card {
+  background: transparent;
+}
+
+.robot-image {
+  width: 100%;
+  max-width: 340px;
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 0 24px rgba(14, 116, 144, 0.28));
+}
+
+.ant-switch.ant-switch-checked {
+  background: #0ea5e9;
+}
+
